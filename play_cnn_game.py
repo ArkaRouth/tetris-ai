@@ -7,7 +7,6 @@ import random
 
 from cnn_agent import TetrisCNN
 from engine import get_all_afterstates
-from engine import get_all_afterstates
 
 import ctypes
 
@@ -101,7 +100,7 @@ def read_next_piece(sct):
 def find_and_strip_falling_piece(board):
     visited = set()
 
-    for start_r in range(4):
+    for start_r in range(5):
         for start_c in range(10):
             if board[start_r][start_c] == 1 and (start_r, start_c) not in visited:
                 comp = []
@@ -132,7 +131,7 @@ def find_and_strip_falling_piece(board):
 
     return None, board, None
 
-# --- 3. DQN BRAIN ---
+# --- 3. CNN BRAIN ---
 ROW_GRADIENT = np.linspace(0.0, 1.0, 20, dtype=np.float32)[:, None]
 ROW_CHANNEL = np.broadcast_to(ROW_GRADIENT, (20, 10)).copy()
 
@@ -199,27 +198,39 @@ def tap(key, hold=0.04, gap=0.03):
     pydirectinput.keyUp(key)
     time.sleep(gap)
 
-# --- 4. FASTER HANDS (DUAL-WALL SLAM) ---
-def execute_move(rot_idx, target_col, piece_width):
-    # 1. Rotate first
-    for _ in range(rot_idx):
-        tap('up', hold=0.04, gap=0.04)
+# Exact leftmost-column shift after rotating clockwise from spawn in SRS
+SRS_COL_OFFSET = {
+    'I': [0, 2],
+    'O': [0],
+    'T': [0, 1, 0, 0],
+    'S': [0, 1],
+    'Z': [0, 1],
+    'J': [0, 1, 0, 0],
+    'L': [0, 1, 0, 0],
+}
 
-    # 2. Slam to the closer wall
-    if target_col <= 4:
-        for _ in range(5):
-            tap('left', hold=0.035, gap=0.03)
-        for _ in range(target_col):
-            tap('right', hold=0.04, gap=0.03)
+# --- 4. FASTER HANDS (DIRECT OFFSET) ---
+def execute_move(curr_piece, spawn_col, rot_idx, target_col):
+    # 1. Rotate first (1 CCW tap instead of 3 CW taps)
+    if rot_idx == 3:
+        tap('z', hold=0.032, gap=0.025)
     else:
-        for _ in range(5):
-            tap('right', hold=0.035, gap=0.03)
-        rightmost_col = 10 - piece_width
-        for _ in range(rightmost_col - target_col):
-            tap('left', hold=0.04, gap=0.03)
+        for _ in range(rot_idx):
+            tap('up', hold=0.032, gap=0.025)
+
+    # 2. Move directly from post-rotation column to target_col
+    curr_col = spawn_col + SRS_COL_OFFSET[curr_piece][rot_idx]
+    diff = target_col - curr_col
+
+    if diff < 0:
+        for _ in range(-diff):
+            tap('left', hold=0.032, gap=0.025)
+    elif diff > 0:
+        for _ in range(diff):
+            tap('right', hold=0.032, gap=0.025)
 
     # 3. Hard drop
-    tap('space', hold=0.04, gap=0.05)
+    tap('space', hold=0.032, gap=0.04)
 
 # --- 5. MAIN LOOP ---
 if __name__ == "__main__":
@@ -228,11 +239,11 @@ if __name__ == "__main__":
     model.eval()
     print("Loaded cnn_tetris_best.pth!")
 
-    print("Starting DQN bot in 3 seconds — click on Tetris Forever!")
+    print("Starting CNN bot in 3 seconds — click on Tetris Forever!")
     time.sleep(3)
 
     with mss.MSS() as sct:
-        print("DQN Bot running... Press Ctrl+C in terminal to stop.")
+        print("CNN Bot running... Press Ctrl+C in terminal to stop.")
         while True:
             if ctypes.windll.user32.GetAsyncKeyState(0x1B) & 0x8000:  # ESC key
                 print("ESC pressed — stopping bot.", flush=True)
@@ -242,24 +253,36 @@ if __name__ == "__main__":
                 time.sleep(0.2)
                 continue
 
+            t0 = time.perf_counter()
             board = read_board(sct)
             curr_piece, clean_board, spawn_col = find_and_strip_falling_piece(board)
 
             if curr_piece is not None:
                 next_piece, _ = read_next_piece(sct)
                 next_rots = PIECES[next_piece] if next_piece in PIECES else None
+                t1 = time.perf_counter()
 
                 move = pick_best_move_cnn_lookahead(
                     model, clean_board, PIECES[curr_piece], next_rots, top_k=4
                 )
+                t2 = time.perf_counter()
+
                 if move is None:
                     print("Game Over or no valid move found.", flush=True)
                     break
 
                 _, cleared, rot_idx, target_col = move
-                shape = PIECES[curr_piece][rot_idx]
-                piece_width = max(c for r, c in shape) - min(c for r, c in shape) + 1
 
-                print(f"[CNN] {curr_piece} (Next: {next_piece}) -> rot {rot_idx}, col {target_col}", flush=True)
-                execute_move(rot_idx, target_col, piece_width)
-                time.sleep(0.40 if cleared > 0 else 0.16)
+                execute_move(curr_piece, spawn_col, rot_idx, target_col)
+                t3 = time.perf_counter()
+
+                print(
+                    f"[CNN] {curr_piece}->{target_col} | "
+                    f"vision:{(t1-t0)*1000:.0f}ms | "
+                    f"brain:{(t2-t1)*1000:.0f}ms | "
+                    f"hands:{(t3-t2)*1000:.0f}ms",
+                    flush=True
+                )
+                time.sleep(0.3 if cleared > 0 else 0.05)
+            else:
+                time.sleep(0.015)
