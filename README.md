@@ -2,9 +2,10 @@
 
 A real-time, vision-based PyTorch CNN agent that plays and clears the **150-line Modern Marathon** in *Tetris Forever* (Digital Eclipse) using DirectX screen capture, pipelined 2-ply afterstate search, and frame-accurate chorded inputs.
 
-<!-- Replace with your GitHub-hosted video URL or GIF -->
-> **Demo:** *(Drag and drop your `.mp4` gameplay clip directly into the GitHub README editor to auto-embed it here)*
+> **Demo:**
 
+https://github.com/user-attachments/assets/fb0a87cc-0e5f-456f-91de-f078c698f8f1
+ 
 ---
 
 ## Performance Highlights
