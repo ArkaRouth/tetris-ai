@@ -275,7 +275,7 @@ if __name__ == "__main__":
     model.eval()
     print("Loaded cnn_tetris_v3.pth!")
 
-    print("Starting CNN bot in 3 seconds — click on TETR.IO!")
+    print("Starting CNN bot in 3 seconds — click on Game!")
     time.sleep(3)
 
     camera = dxcam.create(output_color="RGB")
