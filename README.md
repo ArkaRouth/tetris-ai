@@ -53,3 +53,18 @@ https://github.com/user-attachments/assets/fb0a87cc-0e5f-456f-91de-f078c698f8f1
 1. **Install dependencies** (Windows 10/11):
    ```bash
    pip install torch numpy dxcam pydirectinput
+
+```
+2. **Calibrate screen coordinates** (default is 1920×1080):
+   Update `BOARD_LEFT`, `BOARD_TOP`, `BOARD_WIDTH`, `BOARD_HEIGHT`, and `NEXT_*` in `main.py` to match your game window.
+3. **Run the bot:**
+   ```bash
+   python main.py
+   ```
+   Click into the *Tetris Forever* window within 3 seconds. The bot pauses automatically if the window loses focus; press **`ESC`** to stop.
+
+---
+
+## Disclaimer
+
+This is an independent, non-commercial AI and computer vision project created for educational and portfolio purposes. *Tetris®* and *Tetris Forever* are trademarks and copyrights of Tetris Holding and Digital Eclipse. No game files, assets, or binaries are included in this repository.
