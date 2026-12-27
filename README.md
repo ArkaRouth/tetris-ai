@@ -1,69 +1,54 @@
-# Tetris AI — From Genetic Algorithms to Raw-Grid CoordConv CNN
+# CNN Tetris Bot for *Tetris Forever*
 
-An end-to-end reinforcement learning and computer vision project that plays **Tetris** live in real time using only screen capture (`mss`) and simulated keyboard inputs (`pydirectinput`)—no memory reading, no game hooks, and no hand-crafted heuristics in the final model.
+A real-time, vision-based PyTorch CNN agent that plays and clears the **150-line Modern Marathon** in *Tetris Forever* (Digital Eclipse) using DirectX screen capture, pipelined 2-ply afterstate search, and frame-accurate chorded inputs.
 
----
-
-## Progression & Benchmarks
-
-| Stage | Architecture | Input Representation | Lookahead | Headless Avg (1k steps) | Live Gameplay |
-| :--- | :--- | :--- | :--- | :---: | :---: |
-| **Stage 1** | Genetic Algorithm | 4 hand-crafted features (height, lines, holes, bumpiness) | 1-piece | 283.1 | 55 lines |
-| **Stage 2** | PyTorch DQN (MLP) | 4 hand-crafted features | 2-piece | 255.6 | 51 lines |
-| **Stage 3 (v1)** | CoordConv CNN (Distill → RL) | Raw `20×10` binary grid + row coordinate channel | 1-piece | 368.2 | 58 lines |
-| **Stage 3 (Final)** | **CoordConv CNN (Distill → RL)** | **Raw `20×10` grid + row channel** | **Top-4 Beam (2-piece)** | **368.2** | **145–148 lines** |
+<!-- Replace with your GitHub-hosted video URL or GIF -->
+> **Demo:** *(Drag and drop your `.mp4` gameplay clip directly into the GitHub README editor to auto-embed it here)*
 
 ---
 
-## Architecture & Training Pipeline
+## Performance Highlights
 
-Training a CNN from scratch on raw Tetris grids with pure RL is notoriously sample-inefficient due to sparse early rewards. Stage 3 solves this with a two-phase pipeline:
-
-1. **CoordConv Input (`2 × 20 × 10`):** Standard convolutions are translation-invariant, which is a disadvantage in Tetris where height matters critically. Appending a normalized vertical coordinate gradient channel (`0.0` at top to `1.0` at bottom) lets the network distinguish a hole at row 18 from a hole at row 3.
-2. **Phase 1 — Teacher-Student Distillation:** The CNN is first trained via supervised learning to imitate the value function of the Stage 1 Genetic Algorithm teacher across thousands of board afterstates.
-3. **Phase 2 — RL Fine-Tuning:** Once bootstrapped, the CNN is fine-tuned via reinforcement learning in a headless simulator (`engine.py`), surpassing its teacher (368.2 vs. 283.1 headless average).
-4. **Top-4 Pruned Beam Search:** Evaluating all ~900 2-piece combinations on CPU is too slow for real-time play. Instead, the agent scores all ~30 first-ply afterstates in one batch, keeps the **top 4**, and evaluates `NEXT` piece afterstates only for those 4 (~120 boards total, **10–24 ms on CPU**).
+* **150-Line Modern Marathon:** Full clear through Level 15 gravity.
+* **Vision Latency:** **~2–3 ms** per frame (down from ~45–50 ms with GDI capture).
+* **Effective Brain Latency:** **0 ms** on ~98%+ of placements via background pipelining.
+* **Input Execution:** Frame-accurate 2-frame holds with simultaneous rotation + lateral movement.
 
 ---
 
-## Real-Time Controller & Latency Optimization
+## Key Engineering Features & Optimizations
 
-Live play at high gravity levels (Level 11–15) is bottlenecked by execution latency rather than model intelligence. Profiling the live loop with `time.perf_counter()` revealed where the time was actually spent:
+### 1. DirectX Vision (`dxcam`) + Vectorized NumPy Grid Parsing
+* Replaced standard `mss` GDI screen capture (~45 ms) with a background `dxcam` DirectX Desktop Duplication thread running at 120 FPS, capturing both the playfield and Next queue in a single combined region (**~2 ms** latency).
+* Replaced nested Python cell-scanning loops with a single vectorized NumPy `reshape` + slice over the center 50% of all `20 × 10` cells to cleanly separate active blocks from background effects.
 
-* **Vision (`mss` + BFS piece isolation):** ~25–35 ms
-* **Brain (Batched PyTorch CNN + Top-4 lookahead):** ~10–24 ms
-* **Hands (`pydirectinput` dual-wall slam):** ~430–740 ms *(90%+ of total latency)*
+### 2. Pipelined 2-Ply CNN Afterstate Search (`brain: 0ms`)
+* Uses a PyTorch CNN value network (`TetrisCNN`) fed with a 2-channel board tensor (occupancy grid + normalized row-height gradient) to evaluate all reachable afterstates.
+* Runs 2-ply lookahead (top-$k$ pruning on the current piece, followed by a single batched CNN forward pass for all ~120 second-ply boards).
+* **Asynchronous Pipelining:** While the bot is physically executing the current move (`execute_move`), a `ThreadPoolExecutor` worker precalculates the optimal move for the `Next` piece on the predicted board—reducing perceived inference time to **0 ms** whenever the board matches the prediction (`[PIPE]`).
 
-### Key Optimizations (58 → 148 Lines Live)
-* **Explicit Frame-Accurate `tap()`:** Disabled `pydirectinput.PAUSE` (default `0.1s`) and replaced it with a custom `keyDown`/`keyUp` helper (`hold=32ms, gap=25ms`) tuned to 60 FPS input polling.
-* **Direct-Offset SRS Movement:** Replaced wall-slamming with deterministic Super Rotation System (SRS) column offsets from `spawn_col`, cutting average execution time from ~600 ms down to ~200–350 ms.
-* **CCW Rotation Shortcut:** Used a single counter-clockwise tap (`z`) for 270° rotations (`rot_idx == 3`) instead of three clockwise taps, saving ~180 ms per move.
-* **Line-Clear-Aware Cooldown:** Dynamically adjusted post-drop sleep (`0.30s` on line clears vs. `0.05s` on normal drops) to avoid reading the board mid-animation without losing reaction time to gravity.
+### 3. Chorded Parallel Inputs & Sub-Millisecond Timing
+* **Parallel Rotation + Shift:** Sends rotation (`up`/`z`) and horizontal shift (`left`/`right`) keys simultaneously on the same frame instead of sequentially, shaving **68–136 ms** off high-gravity wall placements (`I->0`, `T->0`, `L->8`).
+* **SRS CCW `I`-Piece Optimization:** Uses counter-clockwise rotation (`z`) for left-side vertical `I` placements (`target_col <= 4`), spawning it in column 4 instead of column 5 to save an entire shift cycle.
+* **Busy-Wait Spinlock (`spin_sleep`):** Replaces Windows' jittery `time.sleep()` (15.6 ms OS timer granularity) with a `time.perf_counter()` spinlock to guarantee consistent 2-frame (`34 ms`) holds/gaps without dropped taps.
 
----
-
-## Project Structure
-
-```text
-├── engine.py              # Headless Tetris simulator & afterstate generator
-├── cnn_agent.py           # PyTorch CoordConv CNN architecture
-├── eval_cnn.py            # Headless evaluation benchmark script
-├── play_cnn_game.py       # Live screen-capture, beam search, and SRS controller
-└── cnn_tetris_best.pth    # Trained Stage 3 CoordConv weights
+### 4. Adaptive Lock & Line-Clear Synchronization
+* Instead of fixed blind sleeps after hard drops, the bot polls `dxcam` at 2 ms intervals and wakes up on the exact frame the dropped piece locks and the next piece spawns, caching that frame for the next loop iteration.
+* Tolerates 1–2 cell UI text/sparkle overlaps during clears (`diffs <= 2`) while still catching real misdrops (`diffs >= 4`) and scanning down to row 13 (`max_scan_r = 14`) to track fast-falling Level 13–15 pieces without mistaking stationary stack islands for active pieces.
 
 ---
 
-## Quickstart
+## Tech Stack
 
-```bash
-pip install torch numpy mss pydirectinput
-python play_cnn_game.py
-```
-
-Click into the game window within 3 seconds. Press `ESC` at any time to stop the bot cleanly.
+* **Model & Search:** PyTorch, NumPy
+* **Vision:** `dxcam` (DirectX Desktop Duplication)
+* **Input & Window Control:** `pydirectinput`, Win32 `ctypes` (`GetForegroundWindow`, `GetAsyncKeyState`)
+* **Concurrency:** `concurrent.futures.ThreadPoolExecutor`
 
 ---
 
-## Disclaimer
+## Setup & Usage
 
-Built strictly for educational and research purposes in offline single-player mode. Do not use automated agents on online leaderboards or multiplayer modes.
+1. **Install dependencies** (Windows 10/11):
+   ```bash
+   pip install torch numpy dxcam pydirectinput

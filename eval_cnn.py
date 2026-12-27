@@ -25,20 +25,23 @@ def board_to_np(board):
     grid = np.array(board, dtype=np.float32)
     return np.stack([grid, ROW_CHANNEL], axis=0)
 
-def eval_cnn(model_path="cnn_tetris_best.pth", games=10, max_steps=1000):
-    model = TetrisCNN()
-    model.load_state_dict(torch.load(model_path, map_location="cpu", weights_only=True))
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+def eval_cnn(model_path="cnn_tetris_best.pth", games=10):
+    model = TetrisCNN().to(device)
+    model.load_state_dict(torch.load(model_path, map_location=device, weights_only=True))
     model.eval()
 
     piece_names = list(PIECES.keys())
     results = []
 
     for g in range(1, games + 1):
+        piece_rng = random.Random(g)  # Exact same piece sequence for V2 and V3
         board = [[0] * 10 for _ in range(20)]
         total_lines = 0
 
-        for _ in range(max_steps):
-            piece = random.choice(piece_names)
+        while True:
+            piece = piece_rng.choice(piece_names)
             afterstates = get_all_afterstates(board, PIECES[piece])
             if not afterstates:
                 break
@@ -48,8 +51,8 @@ def eval_cnn(model_path="cnn_tetris_best.pth", games=10, max_steps=1000):
             rewards_np = np.array([1.0 + (cl ** 2) * 10.0 for _, cl, _, _ in afterstates], dtype=np.float32)
 
             with torch.no_grad():
-                x = torch.from_numpy(boards_np)
-                future_vals = model(x).squeeze(1).numpy()
+                x = torch.from_numpy(boards_np).to(device)
+                future_vals = model(x).squeeze(1).cpu().numpy()
                 scores = rewards_np + 0.99 * future_vals
                 best_idx = int(np.argmax(scores))
 
@@ -57,14 +60,14 @@ def eval_cnn(model_path="cnn_tetris_best.pth", games=10, max_steps=1000):
             total_lines += cleared
 
         results.append(total_lines)
-        print(f"[CNN] Game {g:2d}/{games} -> {total_lines:4d} lines")
+        print(f"[CNN] Game {g:2d}/{games} -> {total_lines:5d} lines", flush=True)
 
-    print(f"CNN Average: {sum(results)/len(results):.1f} | Best: {max(results)}\n")
+    print(f"CNN Average: {sum(results)/len(results):.1f} | Best: {max(results)}\n", flush=True)
     return results
 
 if __name__ == "__main__":
-    print("--- Evaluating Phase 1: Distilled CNN ---")
-    eval_cnn("cnn_tetris_distilled.pth")
+    print("--- Evaluating Phase 1: V2 CNN ---")
+    eval_cnn("cnn_tetris_v2.pth")
 
-    print("--- Evaluating Phase 2: RL Fine-Tuned CNN ---")
-    eval_cnn("cnn_tetris_best.pth")
+    print("--- Evaluating Phase 2: V3 CNN ---")
+    eval_cnn("cnn_tetris_v3.pth")
